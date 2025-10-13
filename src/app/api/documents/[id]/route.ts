@@ -1,14 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { db } from '@/db';
-import { documents } from '@/db/schema';
-import { eq } from 'drizzle-orm';
+import { getDocumentById, deleteDocument } from '@/lib/document-storage';
 
 export async function GET(
   request: NextRequest,
-  context: { params: { id: string } }
+  context: { params: Promise<{ id: string }> }
 ) {
   try {
-    const { id } = context.params;
+    const { id } = await context.params;
 
     // Validate ID parameter
     if (!id || isNaN(parseInt(id))) {
@@ -21,19 +19,16 @@ export async function GET(
     const documentId = parseInt(id);
 
     // Get document by ID
-    const document = await db.select()
-      .from(documents)
-      .where(eq(documents.id, documentId))
-      .limit(1);
+    const document = getDocumentById(documentId);
 
-    if (document.length === 0) {
+    if (!document) {
       return NextResponse.json({
         error: 'Document not found',
         code: 'DOCUMENT_NOT_FOUND'
       }, { status: 404 });
     }
 
-    return NextResponse.json(document[0], { status: 200 });
+    return NextResponse.json(document, { status: 200 });
 
   } catch (error) {
     console.error('GET error:', error);
@@ -45,10 +40,10 @@ export async function GET(
 
 export async function DELETE(
   request: NextRequest,
-  context: { params: { id: string } }
+  context: { params: Promise<{ id: string }> }
 ) {
   try {
-    const { id } = context.params;
+    const { id } = await context.params;
 
     // Validate ID parameter
     if (!id || isNaN(parseInt(id))) {
@@ -61,26 +56,29 @@ export async function DELETE(
     const documentId = parseInt(id);
 
     // Check if document exists before deleting
-    const existingDocument = await db.select()
-      .from(documents)
-      .where(eq(documents.id, documentId))
-      .limit(1);
 
-    if (existingDocument.length === 0) {
+    const existingDocument = getDocumentById(documentId);
+
+    if (!existingDocument) {
       return NextResponse.json({
         error: 'Document not found',
         code: 'DOCUMENT_NOT_FOUND'
       }, { status: 404 });
     }
 
-    // Delete document with returning
-    const deleted = await db.delete(documents)
-      .where(eq(documents.id, documentId))
-      .returning();
+    // Delete document
+    const success = deleteDocument(documentId);
+
+    if (!success) {
+      return NextResponse.json({
+        error: 'Failed to delete document',
+        code: 'DELETE_FAILED'
+      }, { status: 500 });
+    }
 
     return NextResponse.json({
       message: 'Document deleted successfully',
-      document: deleted[0]
+      document: existingDocument
     }, { status: 200 });
 
   } catch (error) {

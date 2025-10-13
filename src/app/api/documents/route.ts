@@ -1,7 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { db } from '@/db';
-import { documents } from '@/db/schema';
-import { eq, like, and, or, desc } from 'drizzle-orm';
+import { getDocuments, getDocumentById, addDocument, updateDocument, deleteDocument } from '@/lib/document-storage';
 
 export async function GET(request: NextRequest) {
   try {
@@ -17,19 +15,16 @@ export async function GET(request: NextRequest) {
         }, { status: 400 });
       }
 
-      const document = await db.select()
-        .from(documents)
-        .where(eq(documents.id, parseInt(id)))
-        .limit(1);
+      const document = getDocumentById(parseInt(id));
 
-      if (document.length === 0) {
+      if (!document) {
         return NextResponse.json({ 
           error: 'Document not found',
           code: 'DOCUMENT_NOT_FOUND' 
         }, { status: 404 });
       }
 
-      return NextResponse.json(document[0]);
+      return NextResponse.json(document);
     }
 
     // Handle list with pagination and search
@@ -37,22 +32,23 @@ export async function GET(request: NextRequest) {
     const offset = parseInt(searchParams.get('offset') || '0');
     const search = searchParams.get('search');
 
-    let query = db.select().from(documents);
+    let results = getDocuments();
 
+    // Apply search filter
     if (search) {
-      const searchCondition = or(
-        like(documents.originalName, `%${search}%`),
-        like(documents.filename, `%${search}%`)
+      results = results.filter(doc => 
+        doc.originalName.toLowerCase().includes(search.toLowerCase()) ||
+        doc.filename.toLowerCase().includes(search.toLowerCase())
       );
-      query = query.where(searchCondition);
     }
 
-    const results = await query
-      .orderBy(desc(documents.uploadDate))
-      .limit(limit)
-      .offset(offset);
+    // Sort by upload date (newest first)
+    results.sort((a, b) => new Date(b.uploadDate).getTime() - new Date(a.uploadDate).getTime());
 
-    return NextResponse.json(results);
+    // Apply pagination
+    const paginatedResults = results.slice(offset, offset + limit);
+
+    return NextResponse.json(paginatedResults);
 
   } catch (error) {
     console.error('GET error:', error);
@@ -150,11 +146,9 @@ export async function POST(request: NextRequest) {
       updatedAt: currentTimestamp
     };
 
-    const newDocument = await db.insert(documents)
-      .values(insertData)
-      .returning();
+    const newDocument = addDocument(insertData);
 
-    return NextResponse.json(newDocument[0], { status: 201 });
+    return NextResponse.json(newDocument, { status: 201 });
 
   } catch (error) {
     console.error('POST error:', error);
@@ -179,12 +173,9 @@ export async function PUT(request: NextRequest) {
     const requestBody = await request.json();
 
     // Check if document exists
-    const existingDocument = await db.select()
-      .from(documents)
-      .where(eq(documents.id, parseInt(id)))
-      .limit(1);
+    const existingDocument = getDocumentById(parseInt(id));
 
-    if (existingDocument.length === 0) {
+    if (!existingDocument) {
       return NextResponse.json({ 
         error: 'Document not found',
         code: 'DOCUMENT_NOT_FOUND' 
@@ -264,12 +255,16 @@ export async function PUT(request: NextRequest) {
       updates.status = requestBody.status;
     }
 
-    const updated = await db.update(documents)
-      .set(updates)
-      .where(eq(documents.id, parseInt(id)))
-      .returning();
+    const updated = updateDocument(parseInt(id), updates);
 
-    return NextResponse.json(updated[0]);
+    if (!updated) {
+      return NextResponse.json({ 
+        error: 'Failed to update document',
+        code: 'UPDATE_FAILED' 
+      }, { status: 500 });
+    }
+
+    return NextResponse.json(updated);
 
   } catch (error) {
     console.error('PUT error:', error);
@@ -292,25 +287,27 @@ export async function DELETE(request: NextRequest) {
     }
 
     // Check if document exists before deleting
-    const existingDocument = await db.select()
-      .from(documents)
-      .where(eq(documents.id, parseInt(id)))
-      .limit(1);
+    const existingDocument = getDocumentById(parseInt(id));
 
-    if (existingDocument.length === 0) {
+    if (!existingDocument) {
       return NextResponse.json({ 
         error: 'Document not found',
         code: 'DOCUMENT_NOT_FOUND' 
       }, { status: 404 });
     }
 
-    const deleted = await db.delete(documents)
-      .where(eq(documents.id, parseInt(id)))
-      .returning();
+    const success = deleteDocument(parseInt(id));
+
+    if (!success) {
+      return NextResponse.json({ 
+        error: 'Failed to delete document',
+        code: 'DELETE_FAILED' 
+      }, { status: 500 });
+    }
 
     return NextResponse.json({
       message: 'Document deleted successfully',
-      document: deleted[0]
+      document: existingDocument
     });
 
   } catch (error) {

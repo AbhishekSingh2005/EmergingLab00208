@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { writeFile, mkdir } from 'fs/promises';
 import { join } from 'path';
 import { existsSync } from 'fs';
+import { addDocument } from '@/lib/document-storage';
 
 export async function POST(request: NextRequest) {
   try {
@@ -51,32 +52,20 @@ export async function POST(request: NextRequest) {
     const buffer = Buffer.from(bytes);
     await writeFile(filepath, buffer);
 
-    // Create document record in database
+    // Create document metadata using document storage
     const documentData = {
       filename: filename,
       originalName: file.name,
       fileSize: file.size,
       mimeType: file.type,
       filePath: `/uploads/documents/${filename}`,
-      status: 'processing'
+      status: 'processing',
+      uploadDate: new Date().toISOString(),
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString()
     };
 
-    const response = await fetch(`${request.nextUrl.origin}/api/documents`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify(documentData),
-    });
-
-    if (!response.ok) {
-      return NextResponse.json(
-        { error: 'Failed to create document record', code: 'DATABASE_ERROR' },
-        { status: 500 }
-      );
-    }
-
-    const document = await response.json();
+    const document = addDocument(documentData);
 
     return NextResponse.json({
       message: 'File uploaded successfully',

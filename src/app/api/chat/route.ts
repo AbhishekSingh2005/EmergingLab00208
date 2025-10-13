@@ -8,7 +8,7 @@ export async function POST(request: NextRequest) {
     const { documentText, question, conversationHistory } = await request.json();
 
     if (!documentText || !question) {
-      return NextResponse.json(
+      return NextResponse.json( 
         { error: "Document text and question are required" },
         { status: 400 }
       );
@@ -21,7 +21,7 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const model = genAI.getGenerativeModel({ model: "gemini-1.5-flash" });
+    const model = genAI.getGenerativeModel({ model: "gemini-2.0-flash" });
 
     // Build conversation context
     let conversationContext = "";
@@ -32,7 +32,7 @@ export async function POST(request: NextRequest) {
       });
     }
 
-    const prompt = `You are a legal document analysis AI assistant. You have access to the following legal document and should answer questions about it accurately and helpfully.
+    const prompt = `You are a legal document analysis AI assistant. Only use the content in the document below to answer. If the answer is not present, explicitly say you cannot find it in the document. Do not fabricate details. Keep answers concise and cite the exact clause text if helpful.
 
 Document:
 ${documentText}
@@ -44,9 +44,27 @@ Please provide a clear, accurate, and helpful answer based on the document. If t
 
 Keep your response concise and focused on answering the specific question.`;
 
-    const result = await model.generateContent(prompt);
-    const response = await result.response;
-    const answer = response.text();
+    async function askOnce(): Promise<string> {
+      const completion = await model.generateContent({
+        contents: [{ role: "user", parts: [{ text: prompt }] }],
+        generationConfig: {
+          temperature: 0.2,
+          topP: 0.9,
+          topK: 40,
+          maxOutputTokens: 512,
+        },
+      });
+      const resp = await completion.response;
+      return resp.text();
+    }
+
+    let answer: string;
+    try {
+      answer = await askOnce();
+    } catch (e) {
+      // Simple one-time retry for transient failures
+      answer = await askOnce();
+    }
 
     return NextResponse.json({
       success: true,
@@ -54,8 +72,9 @@ Keep your response concise and focused on answering the specific question.`;
     });
   } catch (error) {
     console.error("Error processing chat:", error);
+    console.error("Error details:", error instanceof Error ? error.message : error);
     return NextResponse.json(
-      { error: "Failed to process question" },
+      { error: "Failed to process question", details: error instanceof Error ? error.message : String(error) },
       { status: 500 }
     );
   }
